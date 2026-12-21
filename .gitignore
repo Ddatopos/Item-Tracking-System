@@ -3,10 +3,13 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .venv/
+.venv-yolo-build/
 venv/
 node_modules/
 frontend/build/
 runtime/
+runtime-config/
+verification/
 reports/*-data/
 *.sqlite3*
 *.log
@@ -31,3 +34,9 @@ Thumbs.db
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+
+# 本地视频设置、事件记录和图像
+/connection.json
+/backend/data/recognition.csv
+/backend/images/
+/backend/processed_images/

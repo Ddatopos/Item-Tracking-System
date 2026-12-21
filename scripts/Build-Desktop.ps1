@@ -1,6 +1,9 @@
 param(
     [string]$PythonExe = '',
     [string]$OutputDirectory = '',
+    [string]$YoloWorkerDirectory = '',
+    [string]$ModelPath = '',
+    [string]$CameraSource = '',
     [switch]$SkipInstall
 )
 
@@ -39,8 +42,7 @@ if (-not $OutputDirectory) {
 $OutputDirectory = [System.IO.Path]::GetFullPath($OutputDirectory)
 $appDirectory = Join-Path $OutputDirectory 'ItemTrackingSystem'
 if (Test-Path -LiteralPath $appDirectory) {
-    Write-Host "Removing previous desktop package: $appDirectory"
-    Remove-Item -LiteralPath $appDirectory -Recurse -Force
+    throw "Output already exists: $appDirectory. Move or remove that generated package before rebuilding."
 }
 
 if (-not $SkipInstall) {
@@ -76,7 +78,10 @@ function Invoke-PyInstaller {
     }
 }
 
-$pythonEnvironment = Split-Path -Parent $PythonExe
+$pythonEnvironment = (& $PythonExe -c "import sys; print(sys.base_prefix)").Trim()
+if ($LASTEXITCODE -ne 0 -or -not $pythonEnvironment) {
+    throw 'Could not determine the base Python environment.'
+}
 $runtimeDllDirectory = Join-Path $pythonEnvironment 'Library\bin'
 $runtimeDllNames = @(
     'ffi.dll',
@@ -106,6 +111,7 @@ Invoke-PyInstaller ($common + @(
     '--paths', (Join-Path $projectDir 'backend'),
     '--collect-all', 'cv2',
     '--collect-all', 'numpy',
+    '--hidden-import', 'tracking.yolo_detector',
     (Join-Path $projectDir 'backend\run.py')
 ))
 
@@ -148,7 +154,23 @@ Copy-Item -LiteralPath (Join-Path $maintenanceDistribution 'ItemTrackingMaintena
 Copy-Item -LiteralPath (Join-Path $frontendDir 'build') `
     -Destination (Join-Path $packageDirectory 'frontend') -Recurse
 Copy-Item -LiteralPath (Join-Path $desktopDir 'README.md') `
-    -Destination (Join-Path $packageDirectory '使用说明.md')
+    -Destination (Join-Path $packageDirectory 'README.md')
+
+if ($YoloWorkerDirectory) {
+    $YoloWorkerDirectory = (Resolve-Path -LiteralPath $YoloWorkerDirectory).Path
+    if (-not (Test-Path -LiteralPath (Join-Path $YoloWorkerDirectory 'ItemTrackingYolo.exe'))) {
+        throw 'YoloWorkerDirectory must contain ItemTrackingYolo.exe.'
+    }
+    $ModelPath = (Resolve-Path -LiteralPath $ModelPath).Path
+    Copy-Item -LiteralPath $YoloWorkerDirectory -Destination (Join-Path $runtimeDirectory 'ItemTrackingYolo') -Recurse
+    $modelsDirectory = Join-Path $packageDirectory 'models'
+    New-Item -ItemType Directory -Path $modelsDirectory -Force | Out-Null
+    Copy-Item -LiteralPath $ModelPath -Destination (Join-Path $modelsDirectory 'yolov8n.pt')
+}
+if ($CameraSource) {
+    @{camera_kind='opencv'; camera_source=$CameraSource} | ConvertTo-Json |
+        Set-Content -LiteralPath (Join-Path $packageDirectory 'connection.json') -Encoding ascii
+}
 
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 Move-Item -LiteralPath $packageDirectory -Destination $appDirectory

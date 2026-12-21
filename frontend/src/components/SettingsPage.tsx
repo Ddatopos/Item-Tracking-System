@@ -21,21 +21,28 @@ const INITIAL_SETTINGS: Settings = {
 
 function SettingsPage() {
   const [settings, setSettings] = useState<Settings>(INITIAL_SETTINGS);
-  const [categories, setCategories] = useState<string[]>([]);
   const [modelClasses, setModelClasses] = useState<string[]>([]);
+  const [classQuery, setClassQuery] = useState("");
   const [modelVersion, setModelVersion] = useState("");
   const [modelAvailable, setModelAvailable] = useState(false);
   const [modelSimulated, setModelSimulated] = useState(false);
-  const [newCategory, setNewCategory] = useState("");
   const [inferenceStatus, setInferenceStatus] = useState<InferenceStatus>("idle");
   const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   const [controlPending, setControlPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const unsupportedClasses = modelAvailable ? settings.selected_classes.filter((name) => !modelClasses.includes(name)) : [];
 
   useEffect(() => {
     let active = true;
+    setLoading(true);
+    setLoaded(false);
+    setError(null);
+    setStatusError(null);
     Promise.all([getSettings(), getModelClasses(), getHealth(), getRuntimeStatus()])
       .then(([currentSettings, modelInfo, health, runtimeStatus]) => {
         if (!active) return;
@@ -44,13 +51,10 @@ function SettingsPage() {
         setModelVersion(modelInfo.model_version);
         setModelAvailable(modelInfo.available);
         setModelSimulated(modelInfo.simulated);
-        setCategories(Array.from(new Set([
-          ...modelInfo.classes,
-          ...currentSettings.selected_classes,
-        ])));
         const inferenceActive = ["running", "starting", "waiting_for_frame", "stopping"]
           .includes(runtimeStatus.inference_state);
         setInferenceStatus(inferenceActive ? "inferencing" : health.inference.status);
+        setLoaded(true);
       })
       .catch((e: unknown) => {
         if (active) setError(e instanceof Error ? e.message : "加载设置失败");
@@ -61,7 +65,31 @@ function SettingsPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [loadAttempt]);
+
+  useEffect(() => {
+    if (loading || !loaded || controlPending) return;
+    let active = true;
+    let pending = false;
+    const refreshStatus = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const [health, runtime] = await Promise.all([getHealth(), getRuntimeStatus()]);
+        if (!active) return;
+        const running = ["running", "starting", "waiting_for_frame", "stopping"]
+          .includes(runtime.inference_state);
+        setInferenceStatus(running ? "inferencing" : health.inference.status);
+        setStatusError(null);
+      } catch {
+        if (active) setStatusError("无法读取后台状态，正在重试。");
+      } finally {
+        pending = false;
+      }
+    };
+    const timer = window.setInterval(() => void refreshStatus(), 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [loading, loaded, controlPending]);
 
   const updateNumber = (key: "inference_fps" | "confidence_threshold" | "dedup_seconds" | "input_size", value: string) => {
     const parsed = Number(value);
@@ -81,26 +109,9 @@ function SettingsPage() {
     setNotice(null);
   };
 
-  const addCategory = () => {
-    const category = newCategory.trim();
-    if (!category) return;
-    if (category.length > 100) {
-      setError("类别名称不能超过 100 个字符。");
-      return;
-    }
-    setSettings((current) => ({
-      ...current,
-      selected_classes: Array.from(new Set([...current.selected_classes, category])),
-    }));
-    setCategories((current) => current.includes(category) ? current : [...current, category]);
-    setNewCategory("");
-    setError(null);
-    setNotice(null);
-  };
-
   const saveSettings = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (saving) return;
+    if (saving || !loaded || statusError || !modelAvailable || unsupportedClasses.length > 0) return;
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -122,7 +133,7 @@ function SettingsPage() {
   };
 
   const toggleInference = async () => {
-    if (controlPending) return;
+    if (controlPending || !loaded || statusError) return;
     setControlPending(true);
     setError(null);
     setNotice(null);
@@ -150,13 +161,29 @@ function SettingsPage() {
     );
   }
 
+  if (!loaded) {
+    return (
+      <div className="settings-page">
+        <section className="settings-card">
+          <h2 className="panel-title">识别设置</h2>
+          <p className="events-error" role="alert">无法读取已保存的设置：{error}</p>
+          <p className="settings-hint">尚未加载真实设置，已禁止编辑和保存，避免覆盖原配置。请启动后台后重新加载。</p>
+          <button type="button" className="control-btn" onClick={() => setLoadAttempt((value) => value + 1)}>
+            重新加载设置
+          </button>
+        </section>
+        <DesktopOperations />
+      </div>
+    );
+  }
+
   return (
     <div className="settings-page">
       <section className="settings-card">
         <header className="settings-header">
           <div>
             <h2 className="panel-title">识别设置</h2>
-            <p className="panel-desc">设置通过后端 API 保存；模型和摄像头由后端启动配置管理。</p>
+            <p className="panel-desc">识别参数通过后端保存；桌面版可在下方配置摄像头连接地址。</p>
           </div>
           <span className={`status-badge status-badge-${inferenceStatus}`}>
             <span className={`status-dot status-dot-${inferenceStatus}`} />
@@ -225,13 +252,23 @@ function SettingsPage() {
             </div>
           </div>
 
-          <fieldset className="category-fieldset">
+          <fieldset className="category-fieldset" disabled={!modelAvailable}>
             <legend>检测类别</legend>
             <p className="settings-hint">
               {modelAvailable
                 ? `当前模型：${modelVersion || "未知"}${modelSimulated ? "（模拟）" : ""}`
                 : `当前模型不可用，无法读取支持类别${modelVersion ? `（${modelVersion}）` : ""}`}
             </p>
+            <p className="settings-hint">这里只筛选当前模型支持的类别，不会训练模型或新增识别能力。未选择具体类别时表示全部支持类别。</p>
+            {unsupportedClasses.length > 0 && (
+              <div className="events-error" role="alert">
+                旧设置包含不支持的类别：{unsupportedClasses.join("、")}。处理后才能保存；不会自动修改后台配置。
+                <button type="button" className="control-btn" onClick={() => {
+                  setSettings((current) => ({...current, selected_classes: current.selected_classes.filter((name) => modelClasses.includes(name))}));
+                  setNotice("已从待保存设置移除不支持的类别。请检查选择后保存；未选择具体类别表示全部。");
+                }}>移除不支持的类别</button>
+              </div>
+            )}
             <label className="category-option">
               <input
                 type="checkbox"
@@ -243,44 +280,26 @@ function SettingsPage() {
               />
               全部类别
             </label>
-            {categories.length > 0 && (
+            {modelClasses.length > 0 && (
+              <>
+              <label className="form-group">筛选支持类别
+                <input type="search" className="settings-input" value={classQuery} onChange={(event) => setClassQuery(event.target.value)} onKeyDown={(event) => {if (event.key === "Enter") event.preventDefault();}} placeholder="按类别名称筛选，不新增类别" />
+              </label>
               <div className="category-options">
-                {categories.map((category) => (
+                {modelClasses.filter((category) => category.toLowerCase().includes(classQuery.trim().toLowerCase())).map((category) => (
                   <label className="category-option" key={category} title={category}>
                     <input
                       type="checkbox"
                       checked={settings.selected_classes.includes(category)}
                       onChange={() => toggleCategory(category)}
                     />
-                    <span>
-                      {category}
-                      {!modelClasses.includes(category) && "（非当前模型类别）"}
-                    </span>
+                    <span>{category}</span>
                   </label>
                 ))}
               </div>
+              </>
             )}
-            <div className="add-category-control">
-              <input
-                className="settings-input"
-                type="text"
-                maxLength={100}
-                value={newCategory}
-                onChange={(event) => setNewCategory(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    addCategory();
-                  }
-                }}
-                placeholder="输入类别名称"
-                aria-label="输入自定义检测类别"
-              />
-              <button type="button" className="control-btn" onClick={addCategory}>
-                添加类别
-              </button>
-            </div>
-            {categories.length === 0 && (
+            {modelClasses.length === 0 && (
               <p className="settings-hint">
                 {modelAvailable ? "当前模型未提供支持类别。" : "模型不可用，暂时没有可选类别。"}
               </p>
@@ -299,16 +318,17 @@ function SettingsPage() {
           </div>
 
           {error && <div className="events-error" role="alert">{error}</div>}
+          {statusError && <div className="events-error" role="alert">{statusError}</div>}
           {notice && <p className="settings-notice" role="status">{notice}</p>}
           <div className="settings-actions">
-            <button type="submit" className="primary-btn" disabled={saving}>
+            <button type="submit" className="primary-btn" disabled={saving || !!statusError || !modelAvailable || unsupportedClasses.length > 0}>
               {saving ? "保存中…" : "保存设置"}
             </button>
             <button
               type="button"
               className={inferenceStatus === "inferencing" ? "control-btn control-btn-stop" : "control-btn control-btn-start"}
               onClick={() => void toggleInference()}
-              disabled={controlPending}
+              disabled={controlPending || !!statusError}
             >
               {controlPending ? "处理中…" : inferenceStatus === "inferencing" ? "停止识别" : "启动识别"}
             </button>

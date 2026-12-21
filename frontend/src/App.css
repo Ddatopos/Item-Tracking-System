@@ -24,6 +24,7 @@ body {
 
 .app-header-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   padding-bottom: 8px;
@@ -167,6 +168,23 @@ body {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
   margin: 18px 0;
+}
+
+.history-heading {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.history-heading > div:first-child {
+  flex: 1 1 240px;
+}
+
+.history-heading .settings-actions {
+  flex: 0 0 auto;
+}
+
+.settings-actions {
+  flex-wrap: wrap;
 }
 
 .history-filters label {
@@ -875,6 +893,7 @@ body {
 }
 
 .events-refresh-btn {
+  white-space: nowrap;
   font-size: 12px;
   padding: 4px 12px;
   border-radius: 6px;

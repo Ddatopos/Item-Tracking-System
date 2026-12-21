@@ -8,6 +8,7 @@ import threading
 import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -35,6 +36,8 @@ class DesktopController:
         self.backend_command = backend_command or self._default_backend_command()
         self.launch_log_path = Path(launch_log_path) if launch_log_path else None
         self._process = None
+        self._active_data_dir = None
+        self._active_camera_options = None
         self._lock = threading.RLock()
 
     @staticmethod
@@ -86,6 +89,72 @@ class DesktopController:
         with urlopen(self.backend_url + "/api/health", timeout=1) as response:
             return json.loads(response.read().decode("utf-8"))
 
+    def _current_data_dir(self):
+        if self._process is not None and self._process.poll() is None and self._active_data_dir is not None:
+            return self._active_data_dir
+        return self._saved_data_dir()
+
+    @staticmethod
+    def _camera_options(preferences_path=None):
+        path = APP_ROOT / "connection.json"
+        config = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        if not isinstance(config, dict) or set(config) - {"camera_kind", "camera_source"}:
+            raise ValueError("connection.json contains unsupported fields")
+        if preferences_path is not None and preferences_path.is_file():
+            saved = json.loads(preferences_path.read_text(encoding="utf-8"))
+            if not isinstance(saved, dict) or set(saved) != {"camera_kind", "camera_source"}:
+                raise ValueError("invalid saved camera configuration")
+            config.update(saved)
+        kind = os.environ.get("TRACKING_CAMERA_KIND", config.get("camera_kind", "mock"))
+        source = os.environ.get("TRACKING_CAMERA_SOURCE", config.get("camera_source", "0"))
+        if kind not in {"mock", "opencv"} or not isinstance(source, str) or not source:
+            raise ValueError("invalid camera configuration in connection.json")
+        return kind, source
+
+    def _camera_preferences_path(self):
+        return self.preferences_path.with_suffix(".camera.json")
+
+    def get_camera_config(self):
+        try:
+            kind, source = self._camera_options(self._camera_preferences_path())
+            active = self._active_camera_options if self._process is not None and self._process.poll() is None else None
+            return result(True, "已读取摄像头配置。", {
+                "camera_kind": kind, "camera_source": source,
+                "active_source": active[1] if active else None,
+                "restart_required": active is not None and active != (kind, source),
+                "environment_override": bool(os.environ.get("TRACKING_CAMERA_KIND") or os.environ.get("TRACKING_CAMERA_SOURCE")),
+            })
+        except (OSError, ValueError, json.JSONDecodeError) as error:
+            return result(False, f"读取摄像头配置失败：{error}")
+
+    def set_camera_source(self, source):
+        with self._lock:
+            if os.environ.get("TRACKING_CAMERA_KIND") or os.environ.get("TRACKING_CAMERA_SOURCE"):
+                return result(False, "当前启动环境指定了摄像头，请移除 TRACKING_CAMERA_KIND / TRACKING_CAMERA_SOURCE 后重新打开软件再修改。")
+            try:
+                if not isinstance(source, str):
+                    raise ValueError("请输入视频地址")
+                source = source.strip()
+                if not source or len(source) > 2048 or any(character.isspace() or ord(character) < 32 for character in source):
+                    raise ValueError("视频地址不能为空、包含空白或超过 2048 个字符")
+                address = urlsplit(source)
+                if address.scheme.lower() not in {"http", "https", "rtsp"} or not address.hostname:
+                    raise ValueError("请使用完整的 http://、https:// 或 rtsp:// 视频地址")
+                if address.port is not None and not 1 <= address.port <= 65535:
+                    raise ValueError("端口必须为 1–65535")
+                if address.username is not None or address.password is not None:
+                    raise ValueError("此配置不支持在地址中保存用户名或密码")
+                path = self._camera_preferences_path()
+                path.parent.mkdir(parents=True, exist_ok=True)
+                temporary = path.with_suffix(".tmp")
+                temporary.write_text(json.dumps({"camera_kind": "opencv", "camera_source": source},
+                                                ensure_ascii=False, indent=2), encoding="utf-8")
+                temporary.replace(path)
+            except (OSError, ValueError) as error:
+                return result(False, f"保存摄像头配置失败：{error}")
+            return result(True, "视频地址已保存，未切换当前画面。请停止后台再启动，或重新打开软件后生效；地址可用性需连接设备后验证。",
+                          {"camera_source": source, "restart_required": True})
+
     def _wait_until_ready(self, timeout=20):
         deadline = time.monotonic() + timeout
         last_error = None
@@ -102,36 +171,42 @@ class DesktopController:
                 time.sleep(0.25)
         return False, f"等待后端就绪超时：{last_error or '未收到健康响应'}"
 
-    def start(self):
+    def start(self, *, data_dir=None, camera_options=None):
         with self._lock:
             if self._process is not None and self._process.poll() is None:
                 return result(True, "本桌面应用的后台服务已在运行。", {"pid": self._process.pid})
             if self._process is not None:
                 self._process = None
+                self._active_data_dir = None
+                self._active_camera_options = None
             if not self.backend_command:
                 return result(False, "开发模式不会启动或接管后台进程；请先手动启动后端。")
             executable = Path(self.backend_command[0])
             if not executable.is_file():
                 return result(False, f"未找到打包的后台程序：{executable}")
             try:
-                self._saved_data_dir().mkdir(parents=True, exist_ok=True)
+                camera_kind, camera_source = camera_options if camera_options is not None else self._camera_options(self._camera_preferences_path())
+                launch_data_dir = Path(data_dir) if data_dir is not None else self._saved_data_dir()
+                launch_data_dir.mkdir(parents=True, exist_ok=True)
                 frontend_dir = APP_ROOT / "frontend"
                 command = [
                     *self.backend_command,
                     "--camera",
-                    os.environ.get("TRACKING_CAMERA_KIND", "mock"),
+                    camera_kind,
                     "--data-dir",
-                    str(self._saved_data_dir()),
+                    str(launch_data_dir),
                     "--port",
                     str(BACKEND_PORT),
                     "--frontend-dir",
                     str(frontend_dir),
                 ]
-                if os.environ.get("TRACKING_CAMERA_KIND", "mock") == "mock":
+                if camera_kind == "mock":
                     command.extend(["--demo", "--start", "--infer"])
                 else:
-                    command.extend(["--source", os.environ.get("TRACKING_CAMERA_SOURCE", "0"), "--start"])
+                    command.extend(["--source", camera_source, "--start"])
                     detector_factory = os.environ.get("TRACKING_DETECTOR_FACTORY")
+                    if not detector_factory and (APP_ROOT / "runtime" / "ItemTrackingYolo" / "ItemTrackingYolo.exe").is_file():
+                        detector_factory = "tracking.yolo_detector:create_yolo_detector"
                     if detector_factory:
                         command.extend(["--detector-factory", detector_factory, "--infer"])
                     camera_factory = os.environ.get("TRACKING_CAMERA_FACTORY")
@@ -148,8 +223,12 @@ class DesktopController:
                         stderr=subprocess.STDOUT,
                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                     )
+                    self._active_data_dir = launch_data_dir
+                    self._active_camera_options = (camera_kind, camera_source)
             except (OSError, ValueError, json.JSONDecodeError) as error:
                 self._process = None
+                self._active_data_dir = None
+                self._active_camera_options = None
                 return result(False, f"启动后台失败：{error}")
 
             ready, message = self._wait_until_ready()
@@ -167,6 +246,8 @@ class DesktopController:
                     except subprocess.TimeoutExpired:
                         process.kill()
                 self._process = None
+                self._active_data_dir = None
+                self._active_camera_options = None
                 if details:
                     message += f"；后台启动日志：{details}"
                 return result(False, message)
@@ -179,6 +260,8 @@ class DesktopController:
                 return result(True, "本桌面应用没有启动后台进程，无需停止。")
             if process.poll() is not None:
                 self._process = None
+                self._active_data_dir = None
+                self._active_camera_options = None
                 return result(True, "后台进程已退出。")
 
             try:
@@ -196,11 +279,13 @@ class DesktopController:
             except subprocess.TimeoutExpired:
                 return result(False, "后端尚未退出；为保护数据未强制终止进程。")
             self._process = None
+            self._active_data_dir = None
+            self._active_camera_options = None
             return result(True, "后台已安全停止。")
 
     def open_data_dir(self):
         try:
-            directory = self._saved_data_dir()
+            directory = self._current_data_dir()
             directory.mkdir(parents=True, exist_ok=True)
             if not hasattr(os, "startfile"):
                 return result(False, "打开数据目录仅支持 Windows 桌面环境。")
@@ -212,7 +297,7 @@ class DesktopController:
     def export_logs(self, destination):
         try:
             output = Path(destination).expanduser().resolve()
-            data_dir = self._saved_data_dir()
+            data_dir = self._current_data_dir()
         except (OSError, TypeError, ValueError, json.JSONDecodeError) as error:
             return result(False, f"日志导出路径无效：{error}")
         if output.suffix.lower() != ".zip":
@@ -223,6 +308,7 @@ class DesktopController:
             return result(False, "日志导出目标必须位于数据目录之外。")
 
         was_running = self._process is not None and self._process.poll() is None
+        active_camera = self._active_camera_options
         if was_running:
             stopped = self.stop()
             if not stopped["ok"]:
@@ -254,7 +340,8 @@ class DesktopController:
                 export_result = result(True, "日志已导出。", {"path": str(output)})
 
         if was_running:
-            restarted = self.start()
+            # Temporary maintenance must not silently apply a pending directory.
+            restarted = self.start(data_dir=data_dir, camera_options=active_camera)
             if not restarted["ok"]:
                 return result(
                     False,
@@ -315,6 +402,12 @@ class DesktopBridge:
 
     def set_data_dir(self, path):
         return self.controller.set_data_dir(path)
+
+    def get_camera_config(self):
+        return self.controller.get_camera_config()
+
+    def set_camera_source(self, source):
+        return self.controller.set_camera_source(source)
 
     def shutdown(self):
         if self._shutdown_result is None or not self._shutdown_result["ok"]:

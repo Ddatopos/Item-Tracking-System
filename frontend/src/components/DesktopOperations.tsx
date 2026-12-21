@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { getDesktopApi } from "../api/desktopApi";
 import type { DesktopOperationResult } from "../api/types";
+import CameraConnection from "./CameraConnection";
 
 function DesktopOperations() {
   const [available, setAvailable] = useState(false);
@@ -69,12 +70,15 @@ function DesktopOperations() {
   if (!api) return null;
 
   return (
+    <>
+    <CameraConnection />
     <section className="settings-card desktop-operations" aria-labelledby="desktop-operations-title">
       <header className="settings-header">
         <div>
           <h2 className="panel-title" id="desktop-operations-title">桌面操作</h2>
           <p className="panel-desc">
-            数据目录变更在下次启动时生效；预览和识别控制仍由后端 API 管理。
+            数据目录变更在下次手动启动后台或重新打开软件时生效，旧记录不会自动迁移。
+            后台运行期间，打开目录与导出日志仍使用当前目录；导出日志的临时重启不会应用新目录。
           </p>
         </div>
       </header>
@@ -127,6 +131,7 @@ function DesktopOperations() {
         </p>
       )}
     </section>
+    </>
   );
 }
 

@@ -18,7 +18,7 @@ function App() {
     <div className="app">
       <header className="app-header">
         <div className="app-header-top">
-          <div className="logo">家庭寻物系统</div>
+          <div className="logo">基于神经网络的物品示踪系统</div>
           <span className="version-tag">V1.0</span>
         </div>
         <nav className="nav-tabs" aria-label="主导航">

@@ -166,7 +166,8 @@ class RuntimeManager:
                         self.counters["captured_frames"] += 1
                         self.camera_state, self.camera_error = "online", None
                         self.condition.notify_all()
-                    self.capture_stop.wait(max(0, 1 / self.config["CAPTURE_FPS"] - (time.monotonic() - tick)))
+                    if not getattr(self.camera, "paces_reads", False):
+                        self.capture_stop.wait(max(0, 1 / self.config["CAPTURE_FPS"] - (time.monotonic() - tick)))
                 except Exception as exc:
                     LOG.exception("Camera failure; reconnecting")
                     with self.condition:

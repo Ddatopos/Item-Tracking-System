@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   getImageUrl,
   getItemCategories,
@@ -6,6 +6,7 @@ import {
   ItemLastAppearance,
 } from "../api/itemApi";
 import "../App.css";
+import { formatBeijingTime } from "../utils/dateTime";
 
 function ItemTracking() {
   const [categories, setCategories] = useState<string[]>([]);
@@ -14,6 +15,7 @@ function ItemTracking() {
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [categoriesLoading, setCategoriesLoading] = useState<boolean>(true);
+  const [categoriesError, setCategoriesError] = useState(false);
   const [imageLoading, setImageLoading] = useState<boolean>(false);
   const [imageZoom, setImageZoom] = useState<number>(1);
 
@@ -25,19 +27,24 @@ function ItemTracking() {
     setImageZoom(1);
   }, [result?.image_path]);
 
-  useEffect(() => {
-    getItemCategories()
-      .then((list) => {
-        setCategories(Array.isArray(list) ? list : []);
-        if (list?.length) {
-          setSelectedCategory((prev) => (prev ? prev : list[0]));
-        }
-      })
-      .catch((e: Error) => {
-        setError("加载物品列表失败：" + (e.message || "网络错误"));
-      })
-      .finally(() => setCategoriesLoading(false));
+  const loadCategories = useCallback(async () => {
+    setCategoriesLoading(true);
+    setError(null);
+    try {
+      const result = await getItemCategories();
+      const list = Array.isArray(result) ? result : [];
+      setCategories(list);
+      setSelectedCategory((previous) => list.includes(previous) ? previous : list[0] || "");
+      setCategoriesError(false);
+    } catch (e) {
+      setCategoriesError(true);
+      setError("加载物品列表失败：" + (e instanceof Error ? e.message : "网络错误"));
+    } finally {
+      setCategoriesLoading(false);
+    }
   }, []);
+
+  useEffect(() => { void loadCategories(); }, [loadCategories]);
 
   const handleSearch = (isRetry = false) => {
     if (!selectedCategory?.trim()) return;
@@ -68,8 +75,11 @@ function ItemTracking() {
   const imageUrl = displayPath ? getImageUrl(displayPath) : "";
 
   const handleRetry = () => {
-    setError(null);
-    handleSearch(true);
+    if (categoriesError) void loadCategories();
+    else {
+      setError(null);
+      handleSearch(true);
+    }
   };
 
   const zoomIn = () => {
@@ -85,8 +95,8 @@ function ItemTracking() {
   return (
     <div className="history-layout">
       <section className="search-panel" aria-label="物品查询">
-        <h2 className="panel-title">物品查询</h2>
-        <p className="panel-desc">该物品在家庭场景中最后一次出现的照片</p>
+        <h2 className="panel-title">类别最后出现查询</h2>
+        <p className="panel-desc">查询该类别最近被检测到的时间与图像；不能区分同类中的指定物品，也不预测消失位置。</p>
 
         <div className="form-group">
           <label htmlFor="item-select">物品类别</label>
@@ -99,13 +109,19 @@ function ItemTracking() {
             aria-busy={categoriesLoading}
             aria-label="选择要查询的物品类别"
           >
-            <option value="">请选择一个物品</option>
+            <option value="">请选择物品类别</option>
             {categories.map((cat) => (
               <option key={cat} value={cat}>
                 {cat}
               </option>
             ))}
           </select>
+          <button type="button" className="control-btn" onClick={() => void loadCategories()} disabled={categoriesLoading || loading}>
+            {categoriesLoading ? "加载类别中…" : "刷新物品类别"}
+          </button>
+          {!categoriesLoading && !categoriesError && categories.length === 0 && (
+            <p className="settings-hint">暂无检测记录，识别产生记录后请刷新物品类别。</p>
+          )}
         </div>
 
         <button
@@ -114,10 +130,10 @@ function ItemTracking() {
           onClick={() => handleSearch()}
           disabled={!selectedCategory?.trim() || loading}
           aria-busy={loading}
-          aria-label={loading ? "查询中" : "查询最后出现位置"}
+          aria-label={loading ? "查询中" : "查询该类别最后出现记录"}
         >
           {loading && <span className="btn-spinner" aria-hidden />}
-          <span className="btn-text">{loading ? "查询中…" : "查询最后出现位置"}</span>
+          <span className="btn-text">{loading ? "查询中…" : "查询该类别最后出现记录"}</span>
         </button>
       </section>
 
@@ -195,18 +211,18 @@ function ItemTracking() {
                 <span className="placeholder-icon" aria-hidden>
                   📷
                 </span>
-                <span>{loading ? "正在查询…" : "选择物品并点击「查询最后出现位置」"}</span>
+                <span>{loading ? "正在查询…" : "选择类别并点击「查询该类别最后出现记录」"}</span>
               </div>
             )}
           </div>
           <div className="result-info">
             <div className="info-row">
-              <span className="info-label">物品</span>
+              <span className="info-label">物品类别</span>
               <span className="info-value">{result?.category ?? "—"}</span>
             </div>
             <div className="info-row">
               <span className="info-label">最后出现时间</span>
-              <span className="info-value">{result?.timestamp ?? "—"}</span>
+              <span className="info-value">{formatBeijingTime(result?.timestamp)}</span>
             </div>
           </div>
         </div>
@@ -217,6 +233,7 @@ function ItemTracking() {
               type="button"
               className="retry-btn"
               onClick={handleRetry}
+              disabled={categoriesLoading || loading}
               aria-label="重试查询"
             >
               重试

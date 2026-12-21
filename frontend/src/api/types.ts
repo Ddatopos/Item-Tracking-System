@@ -136,4 +136,6 @@ export interface DesktopApi {
   shutdown(): Promise<DesktopOperationResult>;
   select_data_dir(): Promise<DesktopOperationResult>;
   select_export_destination(): Promise<DesktopOperationResult>;
+  get_camera_config(): Promise<DesktopOperationResult>;
+  set_camera_source(source: string): Promise<DesktopOperationResult>;
 }

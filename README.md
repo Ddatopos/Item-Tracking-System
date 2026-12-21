@@ -1,5 +1,20 @@
 # 基于神经网络的物品示踪系统 V1.0
 
+## 教师评审入口
+
+本分支对应 V1.0 本地集成版，包含 Windows 桌面应用、React 界面、检测记录、历史导出、类别最后出现查询及树莓派视频接入。桌面界面可通过评审演示包打开。
+
+- 界面入口是 [App.tsx](frontend/src/App.tsx)。[总览](frontend/src/components/OverviewPage.tsx)、[识别设置](frontend/src/components/SettingsPage.tsx)、[检测历史](frontend/src/components/EventHistory.tsx) 和 [类别最后出现](frontend/src/components/ItemTracking.tsx) 对应用主要界面的操作。
+- [后台启动](backend/run.py)、[视频与推理调度](backend/tracking/runtime.py)、[API](backend/tracking/api.py) 和 [事件存储](backend/tracking/repository.py) 对应从取帧到记录、查询和导出的处理流程。
+- [YOLO 适配](backend/tracking/yolo_detector.py)、[桌面启动器](desktop/app.py)、[桌面控制桥接](desktop/bridge.py) 与 [树莓派采集服务](device/raspberry_pi/server.py) 说明设备、识别进程和桌面应用的连接方式。
+
+Windows 离线评审包中的模拟摄像头和演示检测器会生成杯子记录。用具有 WebView2 Runtime 的 Windows x64 电脑解压后，双击 ItemTrackingSystem.exe。可在「历史」中查询 cup 最近一次出现，并尝试导出 CSV。真实识别接入见 [YOLOv8n 接入说明](docs/YOLO_INTEGRATION.md)。
+
+[Windows 评审包下载页](https://github.com/Ddatopos/Item-Tracking-System/releases)
+
+![当前历史查询界面，模拟数据](docs/review-ui.png)
+
+
 家庭本地物品检测与最后出现记录系统。后端提供摄像头运行控制、MJPEG 预览、后台推理、SQLite 检测事件、类别查询和 CSV 兼容；React + TypeScript 前端提供运行总览、实时预览、识别设置、检测历史和最后出现查询。
 
 系统通过统一 HTTP API 与后端交互。前端不直接访问摄像头、运行检测模型或读取后端数据库/CSV。真实摄像头和真实检测模型是否可用，取决于本机设备及后端适配器配置；Mock 演示不代表真实硬件或模型已完成验收。

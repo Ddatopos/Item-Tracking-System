@@ -1,6 +1,6 @@
 {
-  "short_name": "React App",
-  "name": "Create React App Sample",
+  "short_name": "物品示踪系统",
+  "name": "基于神经网络的物品示踪系统 V1.0",
   "icons": [
     {
       "src": "favicon.ico",

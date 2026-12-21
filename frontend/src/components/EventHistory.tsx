@@ -2,13 +2,9 @@ import React, { ChangeEvent, useCallback, useEffect, useRef, useState } from "re
 import { exportEvents, getCameras, getEvents } from "../api/cameraApi";
 import { getImageUrl, getItemCategories } from "../api/itemApi";
 import type { CameraOption, DetectionEvent } from "../api/types";
+import { beijingFilterToUtc, beijingInputPlaceholder, formatBeijingTime } from "../utils/dateTime";
 
 const PAGE_SIZE = 20;
-
-function formatLocalDateTime(date: Date): string {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
 
 function EventHistory() {
   const [events, setEvents] = useState<DetectionEvent[]>([]);
@@ -22,11 +18,12 @@ function EventHistory() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
+  const [refreshVersion, setRefreshVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<DetectionEvent | null>(null);
   const [showAnnotation, setShowAnnotation] = useState(true);
   const [focusedTimeFilter, setFocusedTimeFilter] = useState<"since" | "until" | null>(null);
-  const [currentTimePlaceholder] = useState(() => formatLocalDateTime(new Date()));
+  const [currentTimePlaceholder] = useState(() => beijingInputPlaceholder(new Date()));
   const requestSequence = useRef(0);
 
   useEffect(() => {
@@ -36,7 +33,7 @@ function EventHistory() {
     getCameras()
       .then((result) => setCameras(result.cameras))
       .catch((e: unknown) => setError(e instanceof Error ? e.message : "摄像头列表加载失败"));
-  }, []);
+  }, [refreshVersion]);
 
   const loadEvents = useCallback(async () => {
     const requestId = ++requestSequence.current;
@@ -48,8 +45,8 @@ function EventHistory() {
         offset: page * PAGE_SIZE,
         class_name: category || undefined,
         camera_id: cameraId || undefined,
-        since: since ? new Date(since).toISOString() : undefined,
-        until: until ? new Date(until).toISOString() : undefined,
+        since: since ? beijingFilterToUtc(since) : undefined,
+        until: until ? beijingFilterToUtc(until) : undefined,
       });
       if (requestId === requestSequence.current) {
         setEvents(result.events);
@@ -66,7 +63,7 @@ function EventHistory() {
 
   useEffect(() => {
     void loadEvents();
-  }, [loadEvents]);
+  }, [loadEvents, refreshVersion]);
 
   const changeFilter = (
     setter: (value: string) => void,
@@ -110,18 +107,24 @@ function EventHistory() {
       <div className="history-heading">
         <div>
           <h2 className="panel-title">检测历史</h2>
-          <p className="panel-desc">查看检测事件、置信度和标注图片；同类别连续观测可能合并为一个事件。</p>
+          <p className="panel-desc">查看检测事件、置信度和标注图片；同类别连续观测可能合并为一个事件。页面显示与筛选均使用北京时间（UTC+8）。</p>
         </div>
-        <button
-          type="button"
-          className="events-refresh-btn"
-          onClick={() => void handleExport()}
-          disabled={exporting}
-        >
-          {exporting ? "导出中…" : "导出 CSV"}
-        </button>
+        <div className="settings-actions">
+          <button type="button" className="events-refresh-btn" disabled={loading} onClick={() => setRefreshVersion((value) => value + 1)}>
+            刷新历史
+          </button>
+          <button
+            type="button"
+            className="events-refresh-btn"
+            onClick={() => void handleExport()}
+            disabled={exporting}
+          >
+            {exporting ? "导出中…" : "导出 CSV"}
+          </button>
+        </div>
       </div>
 
+      <p className="settings-hint">CSV 保留原始带时区时间：+00:00 或 Z 表示 UTC，换算北京时间需加 8 小时；+08:00 已是北京时间，无需再加。</p>
       <div className="history-filters">
         <label>
           类别
@@ -185,6 +188,8 @@ function EventHistory() {
           <div className="preview-loading-spinner" />
           <span>正在加载事件…</span>
         </div>
+      ) : error && events.length === 0 ? (
+        <div className="events-empty">历史记录加载失败，请点击「刷新历史」重试。</div>
       ) : events.length === 0 ? (
         <div className="events-empty">
           <span>没有符合条件的检测事件</span>
@@ -212,7 +217,7 @@ function EventHistory() {
                     <span className="event-confidence">{Math.round(event.confidence * 100)}%</span>
                   </div>
                   <p>{event.room} · {event.camera_id}</p>
-                  <p>{event.captured_at}</p>
+                  <p>{formatBeijingTime(event.captured_at)}</p>
                   <p>区域：{event.bbox.map((coordinate) => Math.round(coordinate)).join(", ")}</p>
                   <p>模型：{event.model_version}</p>
                   {typeof event.observations === "number" && <p>合并观测：{event.observations} 次</p>}

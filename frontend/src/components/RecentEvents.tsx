@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { DetectionEvent } from "../api/types";
 import { getEvents } from "../api/cameraApi";
 import { getImageUrl } from "../api/itemApi";
+import { formatBeijingTime } from "../utils/dateTime";
 
 function EventThumbnail({ event }: { event: DetectionEvent }) {
   const [failed, setFailed] = useState(false);
@@ -105,7 +106,7 @@ function RecentEvents() {
                 </div>
                 <div className="event-card-meta">
                   <span>{evt.room}</span>
-                  <span>{evt.captured_at}</span>
+                  <span>{formatBeijingTime(evt.captured_at)}</span>
                   <span>{evt.model_version}</span>
                 </div>
               </div>

@@ -133,9 +133,9 @@ export async function getEvents(params: EventQuery = {}): Promise<EventPage> {
         : event.class_name === (params.class_name ?? params.category))
       .filter((event) => !params.camera_id || event.camera_id === params.camera_id)
       .filter((event) => sinceTime === undefined
-        || new Date(`${event.captured_at.replace(" ", "T")}Z`).getTime() >= sinceTime)
+        || new Date(event.captured_at).getTime() >= sinceTime)
       .filter((event) => untilTime === undefined
-        || new Date(`${event.captured_at.replace(" ", "T")}Z`).getTime() <= untilTime)
+        || new Date(event.captured_at).getTime() <= untilTime)
       .sort((a, b) => Date.parse(b.captured_at) - Date.parse(a.captured_at));
     const offset = params.offset ?? 0;
     const limit = params.limit ?? 20;

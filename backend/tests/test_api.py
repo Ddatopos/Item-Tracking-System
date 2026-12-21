@@ -140,7 +140,7 @@ def test_browser_origin_and_host_guards(client):
     assert client.post("/api/runtime/start", headers={"Origin": "https://evil.example"}).status_code == 403
     assert client.get("/api/items", headers={"Host": "evil.example"}).status_code == 403
     assert client.post("/api/runtime/start", headers={"Origin": "http://localhost:3000"}).status_code == 403
-    assert client.get("/api/status", environ_base={"REMOTE_ADDR": "192.168.1.2"}).status_code == 403
+    assert client.get("/api/status", environ_base={"REMOTE_ADDR": "192.0.2.2"}).status_code == 403
     assert client.post("/api/runtime/start", headers={"Origin": "http://localhost"}).status_code == 200
 
 

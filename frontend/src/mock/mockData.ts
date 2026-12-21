@@ -74,7 +74,7 @@ export function mockEvents(limit = 5): DetectionEvent[] {
   for (let i = 0; i < limit; i++) {
     const minutesAgo = i * 3 + Math.floor(Math.random() * 5);
     const date = new Date(Date.now() - minutesAgo * 60000);
-    const capturedAt = date.toISOString().replace("T", " ").substring(0, 19);
+    const capturedAt = date.toISOString();
 
     events.push({
       event_id: `evt-${randomId()}`,

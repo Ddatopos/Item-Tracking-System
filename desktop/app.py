@@ -40,6 +40,8 @@ def main():
 
     import webview
 
+    # CSV export uses a Blob download; WebView2 opens its native save dialog.
+    webview.settings["ALLOW_DOWNLOADS"] = True
     bridge = DesktopBridge()
     if getattr(sys, "frozen", False):
         started = bridge.start()
@@ -80,7 +82,7 @@ def show_startup_error(error):
             import ctypes
 
             detail = f"{message}\n\n诊断日志：{log_path}" if log_path else message
-            ctypes.windll.user32.MessageBoxW(None, detail, "物品示踪系统", 0x10)
+            ctypes.windll.user32.MessageBoxW(None, detail, "基于神经网络的物品示踪系统 V1.0", 0x10)
             return
         except (ImportError, OSError, AttributeError):
             pass

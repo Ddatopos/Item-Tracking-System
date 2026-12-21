@@ -36,6 +36,7 @@ describe("RecentEvents", () => {
 
     render(<RecentEvents />);
     const image = await screen.findByAltText("cup 检测标注图");
+    expect(screen.getByText("2026-10-27 10:00:00（北京时间）")).toBeInTheDocument();
     const firstSource = image.getAttribute("src");
     expect(firstSource).toContain("_frame=frame-1");
 
